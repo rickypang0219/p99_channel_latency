@@ -2,21 +2,11 @@ use crossbeam::channel::{bounded, TrySendError};
 use std::thread;
 use std::time::Instant;
 
+use super::thread_pinning::pin_thread;
+
 #[repr(align(128))]
 struct Message {
     sent_at: Instant,
-}
-
-#[cfg(target_os = "macos")]
-fn set_mac_os_qos() {
-    // QOS_CLASS_USER_INTERACTIVE = 0x21
-    // This tells macOS scheduling that this thread is latency-critical (User UI related).
-    // It heavily discourages the OS from moving this thread to an Efficiency Core (E-Core).
-    unsafe {
-        // Safe cast using transmute because qos_class_t is ABI-compatible with u32 (C enum)
-        let qos_class: libc::qos_class_t = std::mem::transmute(0x21u32);
-        libc::pthread_set_qos_class_self_np(qos_class, 0);
-    }
 }
 
 pub(crate) fn run_benchmark() {
@@ -33,7 +23,7 @@ pub(crate) fn run_benchmark() {
 
     // 2. Spawn Producer
     let producer = thread::spawn(move || {
-        set_mac_os_qos(); // PIN to Performance Core
+        pin_thread(0); // Linux: Core 0. macOS: QoS Interactive.
         loop {
             tx.send(Message {
                 sent_at: Instant::now(),
@@ -43,7 +33,7 @@ pub(crate) fn run_benchmark() {
     });
 
     // 3. Consumer Thread
-    set_mac_os_qos(); // PIN to Performance Core
+    pin_thread(1); // Linux: Core 1. macOS: QoS Interactive.
 
     let mut counter: u64 = 0;
     loop {

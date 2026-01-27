@@ -271,6 +271,7 @@ dependencies = [
 name = "p99-channel-test"
 version = "0.1.0"
 dependencies = [
+ "core_affinity",
  "crossbeam",
  "disruptor",
  "gdt-cpus",
