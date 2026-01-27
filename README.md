@@ -3,7 +3,11 @@
 # Goal
 In a [reddit post](https://www.reddit.com/r/rust/comments/oaxrqi/why_does_sending_a_single_message_take_so_long/), the OP claim that sending messages between threads costs 50us. I suppose that the 50us he/she claimed is P50 latency which is the average inter-thread latency. In low-latency environment this 50us is not acceptable for inter-thread communication. Therefore, I am going to test and optimize how to achive sub-us interthread communication by using crossbeam bounded channel and cache alignment/padding, or othere techniques.
 
-# P50 vs P99 Latencies in Linux (Dockerized)
+
+# P50 vs P99 Latencies in Linux (Dockerized w/ Disruptor)
+![P99(Green) vs P50(Yellow) Latency Graph. In most of the time P99 latency is mostly sub 100ns and the P50 is even smaller](assets/p99_thread_pin_disruptor_linux.png)
+
+# P50 vs P99 Latencies in Linux (Dockerized w/ Crossbeam channel)
 ![P99(Green) vs P50(Yellow) Latency Graph. In most of the time P99 latency is around hundred of nano seconds execept the initialization and wakeup at the end.](assets/p99_thread_pin_linux.png)
 
 
