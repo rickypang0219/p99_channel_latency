@@ -56,10 +56,15 @@ References:
 
 
 
-# Run Test
+# Run Test (Native MasOS)
 1. Start Prometheus and Grafana Service using Docker `docker-compose up --build -d`
 2. Login to Grafana (default AC/PW: admin)
 3. Inside Grafana config the data source from Prometheus `http://prometheus:9090`
 4. In Grafana Dashboard, create a dashboard with PromQL `histogram_quantile(0.99, rate(message_latency_seconds_bucket[1m]))` to query the P99 latency
 5. run `cargo run --release` to run the Rust app natively on MacBook (Dont use Docker to run for raw power consideration)
 6. In Grafana dashboard you should see the P99 data
+
+# Run Test (Use Linux in Docker)
+1. Run everything as describe in MacOS section
+2. Build docker image using `docker build -t thread_pinning .`
+3. Run docker image using `docker run --rm -p 9090:9090 thread_pinning`
