@@ -1,0 +1,105 @@
+name: Event-Driven Low Latency Deploy
+
+on:
+  push:
+    branches: [ main ]
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Install Rust Toolchain
+        uses: actions-rs/toolchain@v1
+        with:
+          toolchain: stable
+          target: aarch64-unknown-linux-musl
+          override: true
+          use-cross: true
+
+      - name: Build for aarch64-unknown-linux-musl
+        uses: actions-rs/cargo@v1
+        with:
+          use-cross: true
+          command: build
+          args: --release --target aarch64-unknown-linux-musl
+
+      - name: Configure AWS Credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: us-east-1
+
+      - name: Get EC2 Instance IP
+        id: ec2-ip
+        run: |
+            aws ec2 start-instances --instance-ids ${{ secrets.EC2_INSTANCE_ID }}
+            aws ec2 wait instance-running --instance-ids ${{ secrets.EC2_INSTANCE_ID }}
+            IP=$(aws ec2 describe-instances --instance-ids ${{ secrets.EC2_INSTANCE_ID }} --query 'Reservations[0].Instances[0].PublicIpAddress' --output text)
+            echo "::set-output name=ip::$IP"
+
+      - name: Deploy Artifacts to EC2
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ steps.ec2-ip.outputs.ip }}
+          username: ec2-user
+          key: ${{ secrets.EC2_SSH_PRIVATE_KEY }}
+          source: "target/aarch64-unknown-linux-musl/release/p99-channel-test,docker-compose.yml,prometheus.yml"
+          target: "/home/ec2-user/app"
+          strip_components: 0
+
+      - name: Run App & Observability Stack
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ steps.ec2-ip.outputs.ip }}
+          username: ec2-user
+          key: ${{ secrets.EC2_SSH_PRIVATE_KEY }}
+          script: |
+            cd /home/ec2-user/app
+            
+            # 1. Setup/Restart Observability Stack (Docker)
+            if ! command -v docker &> /dev/null; then
+                sudo yum install -y docker
+                sudo service docker start
+                sudo usermod -a -G docker ec2-user
+            fi
+            
+            if ! command -v docker-compose &> /dev/null; then
+                 sudo curl -L "https://github.com/docker/compose/releases/download/v2.20.2/docker-compose-$(uname -s)-$(uname -m)" -o /usr/local/bin/docker-compose
+                 sudo chmod +x /usr/local/bin/docker-compose
+            fi
+
+            # Move files from upload path if needed or just use current structure
+            # scp-action preserves structure: /home/ec2-user/app/target/... and /home/ec2-user/app/docker-compose.yml
+            
+            # Start Grafana & Prometheus
+            sudo /usr/local/bin/docker-compose up -d --remove-orphans
+            
+            # 2. Run Rust App Natively
+            # Kill previous instance
+            pkill -f p99-channel-test || true
+            
+            # Prepare binary
+            cp target/aarch64-unknown-linux-musl/release/p99-channel-test .
+            chmod +x p99-channel-test
+            
+            # Run in background (nohup)
+            # Binding to all interfaces for Prometheus scrape if needed
+            nohup ./p99-channel-test > app.log 2>&1 &
+            
+            echo "Deployment Complete. App running natively. Grafana/Prometheus running in Docker."
+
+      - name: Schedule Auto-Shutdown (2 Hours)
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ steps.ec2-ip.outputs.ip }}
+          username: ec2-user
+          key: ${{ secrets.EC2_SSH_PRIVATE_KEY }}
+          script: |
+            # Cancel any pending shutdowns just in case
+            sudo shutdown -c || true
+            # Schedule shutdown in 120 minutes
+            sudo shutdown -h +120 "Auto-shutdown by GitHub Actions after benchmark run"
